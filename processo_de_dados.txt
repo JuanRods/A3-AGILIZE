@@ -1,0 +1,143 @@
+﻿PROCESSO DE DADOS — GERAÇÃO ELÉTRICA NO METRÔ DE SALVADOR
+Trabalho A3 · Análise de Dados e Big Data · UNIFACS 2026
+==========================================================
+
+
+O QUE SÃO OS RELATÓRIOS
+--------------------------
+
+Ao rodar o arquivo gerar_relatorio.py, o projeto percorre seis etapas
+automáticas e produz três tipos de saída:
+
+  Dados processados (pasta /dados/)
+    Dois arquivos no formato Parquet, que é um formato colunar otimizado
+    para leitura rápida. O primeiro, metro_limpo.parquet, contém apenas
+    o recorte que interessa à análise: estações Metrô Bahia, tipo Bloqueio,
+    de janeiro de 2023 a março de 2026. O segundo, metro_completo.parquet,
+    guarda toda a série histórica do Metrô Bahia desde 2012.
+
+  Relatórios em tabela (pasta /relatorios/)
+    Seis arquivos CSV que reproduzem as tabelas do trabalho escrito:
+    embarques anuais, médias por estação, cenários de energia,
+    dimensionamento de Pernambués, estatísticas descritivas, métricas
+    do modelo preditivo e as projeções para os próximos 12 meses.
+
+  Gráficos (pasta /graficos/)
+    Dez imagens PNG, incluindo o painel executivo completo
+    (painel_executivo.png) e os gráficos individuais de série temporal,
+    comparativo entre estações, cenários de energia, boxplot semanal,
+    mapa de calor mensal, energia estimada e as três previsões por estação.
+
+
+O QUE É O DATA LAKE
+---------------------
+
+Um Data Lake é um repositório que armazena dados no seu estado bruto,
+exatamente como chegaram da fonte, sem nenhuma transformação.
+
+Neste projeto, o Data Lake é representado pela pasta dataverse_files/,
+que contém o arquivo emb_diarios.csv baixado diretamente do Observatório
+Nacional de Mobilidade Sustentável (Insper/Motiva). Esse arquivo tem
+327.802 registros cobrindo cinco sistemas de transporte diferentes,
+de 2012 a 2026, com informações que vão bem além do que a análise usa.
+
+A ideia de guardar os dados brutos separados do que foi processado é
+intencional: se futuramente for necessário refazer qualquer etapa com
+critérios diferentes, a fonte original está intacta e disponível.
+Nada foi apagado ou alterado na pasta dataverse_files/.
+
+Além do CSV, o Data Lake conceitual deste projeto inclui as referências
+externas usadas nos cálculos: os dados do BNDES sobre dias úteis típicos
+de maio de 2023, a previsão da CTB Bahia de 15 mil usuários/dia para a
+ligação Pernambués–Salvador Shopping, o rendimento de 3 joules por passo
+informado pela Pavegen e os 0,94 joules por passagem medidos no ensaio
+da Estação de Tóquio em 2008. Esses valores não estão em um banco de
+dados, mas tratam-se de parâmetros documentados que alimentam o modelo
+e integram, conceitualmente, a camada bruta de informações do projeto.
+
+
+O QUE É O ETL
+---------------
+
+ETL significa Extração, Transformação e Carga. É o processo que pega os
+dados brutos do Data Lake, faz as limpezas e ajustes necessários, e os
+entrega prontos para análise.
+
+No projeto, esse processo está inteiro no arquivo etl.py e funciona
+em cinco passos:
+
+  Passo 1 — Extração
+    O CSV é lido com a biblioteca pandas. Neste momento, nenhuma linha é
+    descartada: as 327.802 linhas chegam à memória exatamente como estão
+    no arquivo.
+
+  Passo 2 — Filtro por unidade e tipo
+    De todo o dataset, só importa o Metrô Bahia e o tipo de registro
+    chamado "Bloqueio", que corresponde aos embarques nas catracas.
+    Registros de integração, de outros sistemas (VLT Carioca, ViaMobilidade,
+    ViaQuatro) e linhas sem nome de estação são descartados.
+    Sobram 71.726 registros.
+
+  Passo 3 — Recorte temporal
+    A análise cobre de 1º de janeiro de 2023 a 31 de março de 2026,
+    que é o período com dados homogêneos por estação. Os registros fora
+    desse intervalo são descartados, restando 23.266 linhas.
+
+  Passo 4 — Validação de qualidade
+    O código verifica se existe algum par estação + data duplicado.
+    Se existir, o usuário é avisado. Nenhum valor ausente é preenchido:
+    onde a operadora não registrou, o dado permanece ausente, respeitando
+    a publicação original.
+
+  Passo 5 — Enriquecimento e cálculo de energia
+    São criadas colunas derivadas da data: ano, mês, dia da semana,
+    trimestre e uma flag indicando se é fim de semana. Em seguida,
+    o código calcula a energia útil estimada por dia para cada estação,
+    usando a fórmula baseada nos parâmetros do piso Pavegen:
+
+      Energia útil (Wh/dia) = travessias × (extensão ÷ passo) × 3 J × 0,75 ÷ 3.600
+
+    onde extensão = 100 m, passo = 0,75 m, rendimento = 75%.
+    O resultado em quilowatts-hora é salvo como coluna no dataset final.
+
+  Carga
+    Os dados processados são gravados em formato Parquet na pasta /dados/.
+    O Parquet foi escolhido por ser muito mais rápido para leitura do que
+    CSV em análises posteriores e por ocupar menos espaço em disco.
+
+
+COMO AS TRÊS CAMADAS SE CONECTAM
+-----------------------------------
+
+A lógica do fluxo de dados segue uma direção única:
+
+  dataverse_files/emb_diarios.csv   ->   etl.py   ->   dados/*.parquet
+         (Data Lake)                       (ETL)       (Data Warehouse)
+
+Os scripts de análise (analise_descritiva, visualizacoes, analise_preditiva,
+dashboard) leem exclusivamente os arquivos da pasta /dados/ — nunca
+acessam o CSV original. Isso garante que qualquer análise parta sempre
+dos mesmos dados tratados e validados, e que uma eventual mudança no
+CSV de origem não quebre os resultados sem passar pelo ETL primeiro.
+
+Os relatórios em CSV e os gráficos são os produtos finais dessa cadeia:
+representam a camada de consumo, voltada para a apresentação do trabalho
+e para a interpretação dos resultados.
+
+
+FONTES
+--------
+
+Observatório Nacional de Mobilidade Sustentável. Embarques diários por
+estação de trem/metrô [2012–2026]. São Paulo: Insper, 2026. Versão 4.1.
+Disponível em: https://doi.org/10.60873/FK2/UTGQ0I
+
+BNDES. Estudo Nacional de Mobilidade Urbana: diagnóstico da Região
+Metropolitana de Salvador. Volume 4. Tabela 54.
+
+CTB/Bahia. Entregue passarela que liga Estação Pernambués do metrô ao
+Salvador Shopping. Salvador, 2021.
+
+Pavegen. FAQs. Disponível em: https://www.pavegen.com/faq
+
+Sumitomo Mitsui Financial Group. SAFE, n. 73, set. 2008. Tabela 2.
